@@ -14,7 +14,7 @@ $ProgressPreference = 'SilentlyContinue'
 $raw = 'https://raw.githubusercontent.com'
 $store = "$env:LOCALAPPDATA\WinRust\store" # where WinRust's Store keeps apps, so it lists these as installed
 $temp = Join-Path $env:TEMP ('winrust-extras-' + [guid]::NewGuid().ToString('N'))
-$failed = 0
+$failed = New-Object Collections.ArrayList # a list: a function can add to it, but not change a number out here
 
 function Text($url) { [Text.Encoding]::UTF8.GetString((New-Object Net.WebClient).DownloadData($url)) }
 function Field($toml, $key) { if ($toml -match "(?m)^$key\s*=\s*`"([^`"]*)`"") { $Matches[1] } else { throw "no $key in the manifest" } }
@@ -47,7 +47,7 @@ function Install-App($name, $repo, $program) {
 }
 function Step($what, [scriptblock]$do) {
     Write-Host $what
-    try { & $do } catch { $script:failed++; Write-Host "  Did not work: $($_.Exception.Message)" -ForegroundColor Red }
+    try { & $do } catch { [void]$failed.Add($what); Write-Host "  Did not work: $($_.Exception.Message)" -ForegroundColor Red }
 }
 
 New-Item -ItemType Directory $temp | Out-Null
@@ -69,7 +69,8 @@ try {
     foreach ($app in @(@('Bar Bin', 'rix1337/winrust-bar-bin', 'bar-bin'), @('NekoDrop Bar', 'rix1337/winrust-nekodrop', 'nekodrop-bar'))) {
         Step "$($app[0])..." {
             $exe = Install-App @app
-            Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' $app[0] "`"$exe`"" # starts with Windows
+            # starts with Windows; unlike Set-ItemProperty this also makes the key, which a new account does not have yet
+            [Microsoft.Win32.Registry]::SetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run', $app[0], "`"$exe`"")
             Start-Process $exe '--quiet'
         }
     }
@@ -107,7 +108,7 @@ try {
 } finally { Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue }
 
 Write-Host ''
-if ($failed) { Write-Host "$failed part(s) did not work. Run this file again, or report it: https://github.com/rix1337/winrust-profile-name/issues" -ForegroundColor Red }
+if ($failed.Count) { Write-Host "$($failed.Count) part(s) did not work. Run this file again, or report it: https://github.com/rix1337/winrust-profile-name/issues" -ForegroundColor Red }
 else { Write-Host 'All done.' -ForegroundColor Green }
 if ($todo) { Write-Host 'Left for you:'; $todo | ForEach-Object { Write-Host "  - $_" } }
-exit $failed
+exit $failed.Count

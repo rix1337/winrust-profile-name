@@ -21,7 +21,11 @@ function Logo {
     for ($x = 300; $x -lt 700; $x++) { $c = $i.GetPixel($x, 0); if ($c.R -lt 110 -and $c.G -gt 120 -and $c.G -lt 185 -and $c.B -gt 240) { return $x + 6 } }
     Shot 'failed'; throw 'FAILED: no Windows logo on the bar'
 }
-function Windows_ { (New-Object -ComObject Shell.Application).Windows() | ForEach-Object { "$($_.LocationURL) $($_.LocationName)" } }
+function Folders($when) {
+    Write-Host "folder windows ${when}:"
+    (New-Object -ComObject Shell.Application).Windows() | Group-Object LocationName | ForEach-Object { Write-Host "  $($_.Count) x $($_.Name)" }
+    Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | ForEach-Object { Write-Host "  $($_.ProcessId) $($_.CreationDate) $($_.CommandLine)" }
+}
 function Look($name) {
     Start-Process $settings; Start-Sleep 5; Shot "$name-settings"; Get-Process rust-settings -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Process $explorer "`"$env:USERPROFILE\Documents`""; Start-Sleep 5; Shot "$name-explorer"; Get-Process rust-explorer -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -48,11 +52,15 @@ $hash = { (Get-FileHash $args[0]).Hash }
 $old = & $hash $bar
 Look 'before'
 
-Write-Host "open folder windows before: $(@(Windows_).Count) $(Windows_)"
+# the same step with the released WinRust, to know what is ours and what is not
+Folders 'before'
+Write-Host "the released WinRust over itself: exit code $(Setup $official 'update all' 300)"; Start-Sleep 5
+Folders 'after the released WinRust updated'
+Remove-Item $run -Recurse -ErrorAction SilentlyContinue # a new account has no such key
 cmd /c Install.cmd; $code = $LASTEXITCODE
 Start-Sleep 3; Shot 'installed'
 Check 'Install.cmd reports success' ($code -eq 0)
-Write-Host "open folder windows after: $(@(Windows_).Count) $(Windows_)"
+Folders 'after Install.cmd'
 foreach ($a in @(@('Bar Bin', 'bar-bin'), @('NekoDrop Bar', 'nekodrop-bar'), @('Profile Name', 'profile-name'))) {
     Check "$($a[0]) is where the Store looks" ((Test-Path "$store\$($a[0])\winrust.toml") -and (Test-Path "$store\$($a[0])\$($a[1]).exe"))
 }
@@ -92,4 +100,11 @@ $name = powershell -NoProfile -Command "((New-Object -ComObject Shell.Applicatio
 Check 'the folder shows that one' ($name -eq 'Grace Hopper')
 Check 'still one copy of each' (@(Get-Process bar-bin).Count -eq 1 -and @(Get-Process nekodrop-bar).Count -eq 1)
 if ($newest -eq 'v0.9.1') { Check 'and brings the fix back' ((& $hash $bar) -eq $fixed) }
+
+# a part that cannot be installed is reported, and the rest still is
+Get-Process bar-bin | Stop-Process -Force
+Remove-Item "$store\Bar Bin" -Recurse; Set-Content "$store\Bar Bin" 'in the way'
+cmd /c Install.cmd; $code = $LASTEXITCODE
+Check 'a failure is reported' ($code -eq 1)
+Check 'and the others still run' (@(Get-Process nekodrop-bar).Count -eq 1)
 Write-Host 'all good'
