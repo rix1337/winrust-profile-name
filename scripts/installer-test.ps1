@@ -54,7 +54,7 @@ Look 'before'
 
 # the same step with the released WinRust, to know what is ours and what is not
 Folders 'before'
-Write-Host "the released WinRust over itself: exit code $(Setup $official 'update all' 300)"; Start-Sleep 5
+Write-Host "the released WinRust over itself: exit code $(Setup $official 'update all' 300)"; Start-Sleep 20; Shot 'official-update'
 Folders 'after the released WinRust updated'
 Remove-Item $run -Recurse -ErrorAction SilentlyContinue # a new account has no such key
 cmd /c Install.cmd; $code = $LASTEXITCODE
@@ -102,7 +102,7 @@ Check 'still one copy of each' (@(Get-Process bar-bin).Count -eq 1 -and @(Get-Pr
 if ($newest -eq 'v0.9.1') { Check 'and brings the fix back' ((& $hash $bar) -eq $fixed) }
 
 # a part that cannot be installed is reported, and the rest still is
-Get-Process bar-bin | Stop-Process -Force
+Get-Process bar-bin | Stop-Process -Force; Start-Sleep 3
 Remove-Item "$store\Bar Bin" -Recurse; Set-Content "$store\Bar Bin" 'in the way'
 cmd /c Install.cmd; $code = $LASTEXITCODE
 Check 'a failure is reported' ($code -eq 1)

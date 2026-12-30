@@ -37,7 +37,8 @@ function Install-App($name, $repo, $program) {
     Expand-Archive $zip $new
     [void](Start-And-Wait "$new\$program.exe" '--quit --quiet' 20) # a running copy, wherever it was started from
     for ($i = 0; $i -lt 50 -and (Get-Process $program -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }
-    Get-Process $program -ErrorAction SilentlyContinue | Stop-Process -Force
+    $stuck = Get-Process $program -ErrorAction SilentlyContinue
+    if ($stuck) { $stuck | Stop-Process -Force; Start-Sleep 2 } # Windows lets go of the file a moment later
     $dir = "$store\$name"
     New-Item -ItemType Directory -Force $dir | Out-Null
     Copy-Item "$new\*" $dir -Recurse -Force # over the old files: settings next to the program stay
