@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 if (-not $env:CI) { throw 'This is meant for CI.' }
 New-Item -ItemType Directory -Force shots | Out-Null
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type 'using System; using System.Runtime.InteropServices; public static class K { [DllImport("user32")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e); [DllImport("user32")] public static extern bool SetProcessDPIAware(); [DllImport("user32")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); }'
+Add-Type 'using System; using System.Runtime.InteropServices; public static class K { [DllImport("user32")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e); [DllImport("user32")] public static extern bool SetProcessDPIAware(); [DllImport("user32", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t); [DllImport("user32")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); }'
 [void][K]::SetProcessDPIAware()
 function Shot($name) {
     $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
@@ -14,11 +14,19 @@ function Shot($name) {
 function Check($what, $ok) { if ($ok) { Write-Host "ok   $what" } else { Shot 'failed'; throw "FAILED: $what" } }
 function Key($k) { [K]::keybd_event($k, 0, 0, [UIntPtr]::Zero); [K]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
 function Setup($exe, $arguments, $seconds) { $p = Start-Process $exe $arguments -PassThru; [void]$p.Handle; if (-not $p.WaitForExit($seconds * 1000)) { Shot 'failed'; throw "FAILED: $arguments hangs" }; $p.ExitCode }
+# where the blue Windows logo is on the bar: other buttons come and go beside it
+function Logo {
+    $i = New-Object System.Drawing.Bitmap 1024, 1
+    [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 737, 0, 0, $i.Size)
+    for ($x = 300; $x -lt 700; $x++) { $c = $i.GetPixel($x, 0); if ($c.R -lt 110 -and $c.G -gt 120 -and $c.G -lt 185 -and $c.B -gt 240) { return $x + 6 } }
+    Shot 'failed'; throw 'FAILED: no Windows logo on the bar'
+}
+function Windows_ { (New-Object -ComObject Shell.Application).Windows() | ForEach-Object { "$($_.LocationURL) $($_.LocationName)" } }
 function Look($name) {
     Start-Process $settings; Start-Sleep 5; Shot "$name-settings"; Get-Process rust-settings -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Process $explorer "`"$env:USERPROFILE\Documents`""; Start-Sleep 5; Shot "$name-explorer"; Get-Process rust-explorer -ErrorAction SilentlyContinue | Stop-Process -Force
     # the Windows logo on the WinRust bar; the key itself would open Windows' own Start menu here
-    Start-Sleep 1; [void][K]::SetCursorPos(489, 743); Start-Sleep 1; [K]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [K]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep 1; $x = Logo; [void][K]::SetCursorPos($x, 743); Start-Sleep 1; [K]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [K]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
     Start-Sleep 3; Shot "$name-start"; Key 0x1B; [void][K]::SetCursorPos(500, 300); Start-Sleep 1
 }
 $store = "$env:LOCALAPPDATA\WinRust\store"
@@ -27,7 +35,8 @@ $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 
 Set-LocalUser $env:USERNAME -FullName 'Ada Lovelace'
 (New-Object -ComObject Shell.Application).MinimizeAll()
-Get-Process | Where-Object MainWindowTitle -eq 'System Properties' | Stop-Process -Force # the runner's own message; its button would move the others
+$note = [K]::FindWindowW('#32770', 'System Properties') # the runner's own message about its paging file
+if ($note -ne [IntPtr]::Zero) { [void][K]::PostMessageW($note, 0x10, [IntPtr]0, [IntPtr]0) }
 $official = "$env:RUNNER_TEMP\WinRust.exe"
 (New-Object Net.WebClient).DownloadFile('https://github.com/HuhDept/WinRust/releases/download/v0.9.1/WinRust.exe', $official)
 Check 'the released WinRust installs' ((Setup $official 'install topbar rust-settings rust-explorer --yes' 240) -eq 0)
@@ -39,8 +48,11 @@ $hash = { (Get-FileHash $args[0]).Hash }
 $old = & $hash $bar
 Look 'before'
 
+Write-Host "open folder windows before: $(@(Windows_).Count) $(Windows_)"
 cmd /c Install.cmd; $code = $LASTEXITCODE
+Start-Sleep 3; Shot 'installed'
 Check 'Install.cmd reports success' ($code -eq 0)
+Write-Host "open folder windows after: $(@(Windows_).Count) $(Windows_)"
 foreach ($a in @(@('Bar Bin', 'bar-bin'), @('NekoDrop Bar', 'nekodrop-bar'), @('Profile Name', 'profile-name'))) {
     Check "$($a[0]) is where the Store looks" ((Test-Path "$store\$($a[0])\winrust.toml") -and (Test-Path "$store\$($a[0])\$($a[1]).exe"))
 }
