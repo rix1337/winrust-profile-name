@@ -108,3 +108,4 @@ cmd /c Install.cmd; $code = $LASTEXITCODE
 Check 'a failure is reported' ($code -eq 1)
 Check 'and the others still run' (@(Get-Process nekodrop-bar).Count -eq 1)
 Write-Host 'all good'
+exit 0 # not the code of the run that had to fail
