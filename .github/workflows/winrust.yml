@@ -21,17 +21,17 @@ jobs:
         with:
           repository: HuhDept/WinRust
           ref: v${{ steps.v.outputs.version }}
-          path: WinRust
-      - run: git -C WinRust apply ../winrust/${{ steps.v.outputs.version }}.patch
+          path: upstream
+      - run: git -C upstream apply ../winrust/${{ steps.v.outputs.version }}.patch
       - run: powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1
-        working-directory: WinRust
+        working-directory: upstream
         env:
           WINRUST_DEV_BUILD: "0"
       - shell: pwsh
         run: |
           $n = "WinRust-${{ steps.v.outputs.version }}-full-name.exe"
           New-Item -ItemType Directory dist | Out-Null
-          Copy-Item WinRust/target/release/plugin-launcher.exe "dist/$n"
+          Copy-Item upstream/target/release/plugin-launcher.exe "dist/$n"
           Get-FileHash "dist/$n" | Format-List
       - uses: actions/upload-artifact@v4
         with:
@@ -48,7 +48,7 @@ jobs:
       - shell: bash
         run: |
           v=${GITHUB_REF_NAME#winrust-}; v=${v%-*}
-          git clone -q --depth 1 -b "v$v" https://github.com/HuhDept/WinRust && cd WinRust
+          git clone -q --depth 1 -b "v$v" https://github.com/HuhDept/WinRust upstream && cd upstream
           git apply "../winrust/$v.patch"
           cargo test --locked -p ${{ matrix.crate }}
   release:
