@@ -1,0 +1,312 @@
+diff --git a/common/AGENTS.md b/common/AGENTS.md
+index 9b9da36a..3b2dea31 100644
+--- a/common/AGENTS.md
++++ b/common/AGENTS.md
+@@ -46,6 +46,7 @@ Use it with `#[macro_use] extern crate winrust_common;` at the crate root.
+ | `mods.rs` | `.txt` mods (see `mods/README.md`) |
+ | `edits.rs` | Ctrl+Backspace for a plain `EDIT` field, which would type a small box instead |
+ | `brightness.rs` | brightness of the built-in panel |
++| `account.rs` | `display_name()`: the full name of the signed-in user. Not `USERNAME`, which Windows shortens for Microsoft accounts |
+ | `adaptive_brightness.rs` | Windows adaptive brightness (`SUB_VIDEO` / `ADAPTBRIGHT`) read, write, and per-scheme uninstall restore |
+ | `ipv4_backup.rs` | Per-adapter IPv4 configuration backup (`HKLM\Software\WinRust\Ipv4Backup`), `netsh` argument building, and uninstall restore |
+ | `bt/` | Bluetooth audio endpoint matching across locales, Core Audio / Kernel Streaming connect & disconnect, `IOCTL_BTH_DISCONNECT_DEVICE` ACL teardown, and CoD-guarded `bluetoothapis.dll` audio service activation/fallback (`mod.rs`, `audio.rs`, `service.rs`) |
+diff --git a/common/Cargo.toml b/common/Cargo.toml
+index 3525fe58..460e22c2 100644
+--- a/common/Cargo.toml
++++ b/common/Cargo.toml
+@@ -12,7 +12,7 @@ quick-xml = "0.41"
+ serde_json = "1"
+ sha2 = "0.10.8"
+ zip = { version = "9.8.1", default-features = false, features = ["deflate"] }
+-windows-sys = { version = "0.61.2", features = ["Win32_Devices_Display", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Graphics_GdiPlus", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Com", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Environment", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_Services", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Touch", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
++windows-sys = { version = "0.61.2", features = ["Win32_Devices_Display", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Graphics_GdiPlus", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_NetworkManagement_NetManagement", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Com", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Environment", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_Services", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Touch", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+ 
+ windows-core = { version = "0.62", optional = true }
+ windows = { version = "0.62", optional = true, features = ["Win32_Devices_FunctionDiscovery", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem"] }
+diff --git a/common/src/account.rs b/common/src/account.rs
+new file mode 100644
+index 00000000..def0fbc0
+--- /dev/null
++++ b/common/src/account.rs
+@@ -0,0 +1,73 @@
++//! The name of the signed-in user as Windows shows it.
++//!
++//! `USERNAME` and the profile folder are not it: for a Microsoft account Windows cuts both to the first five letters of
++//! the e-mail address, so "Ada Lovelace" would read "adalo".
++use std::{ptr::null, sync::OnceLock};
++use windows_sys::Win32::NetworkManagement::NetManagement::{NetApiBufferFree, NetUserGetInfo, USER_INFO_10};
++
++#[link(name = "secur32")]
++unsafe extern "system" {
++    fn GetUserNameExW(format: i32, name: *mut u16, len: *mut u32) -> u8;
++}
++
++/// "Ada Lovelace", or the user name for an account without a full name. Asked once.
++pub fn display_name() -> &'static str {
++    static NAME: OnceLock<String> = OnceLock::new();
++    NAME.get_or_init(|| {
++        let user = std::env::var("USERNAME").unwrap_or_default();
++        pick([sign_in_name(), local_full_name(&user)], user)
++    })
++}
++
++/// The first name that says something.
++fn pick(full: [Option<String>; 2], user: String) -> String {
++    full.into_iter().flatten().map(|n| n.trim().to_string()).find(|n| !n.is_empty()).unwrap_or(user)
++}
++
++fn sign_in_name() -> Option<String> {
++    let mut b = [0u16; 256];
++    let mut n = b.len() as u32;
++    let ok = unsafe { GetUserNameExW(3 /* NameDisplay */, b.as_mut_ptr(), &mut n) } != 0;
++    ok.then(|| String::from_utf16_lossy(&b[..(n as usize).min(b.len())]))
++}
++
++/// The full name in this PC's user list: `GetUserNameExW` promises a display name for domain accounts only.
++fn local_full_name(user: &str) -> Option<String> {
++    if user.is_empty() {
++        return None;
++    }
++    let user: Vec<u16> = user.encode_utf16().chain([0]).collect();
++    let mut info: *mut u8 = std::ptr::null_mut();
++    unsafe {
++        let found = NetUserGetInfo(null(), user.as_ptr(), 10, &mut info) == 0 && !info.is_null();
++        let name = found.then(|| (*info.cast::<USER_INFO_10>()).usri10_full_name).filter(|p| !p.is_null()).map(|p| {
++            let len = (0..).take_while(|&i| *p.add(i) != 0).count();
++            String::from_utf16_lossy(std::slice::from_raw_parts(p, len))
++        });
++        if !info.is_null() {
++            NetApiBufferFree(info.cast());
++        }
++        name
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_full_name_wins_over_the_short_user_name() {
++        let s = |t: &str| Some(t.to_string());
++        assert_eq!(pick([s("Ada Lovelace"), s("Other")], "adalo".into()), "Ada Lovelace");
++        assert_eq!(pick([None, s(" Ada Lovelace ")], "adalo".into()), "Ada Lovelace");
++        assert_eq!(pick([s(" "), s("")], "adalo".into()), "adalo");
++        assert_eq!(pick([None, None], "adalo".into()), "adalo");
++    }
++
++    #[test]
++    fn an_account_always_has_some_name() {
++        assert!(std::env::var("USERNAME").is_err() || !display_name().is_empty());
++        assert_eq!(local_full_name(""), None);
++        assert_eq!(local_full_name("no such user here"), None);
++    }
++}
+diff --git a/common/src/lib.rs b/common/src/lib.rs
+index 1c1404b5..ea56eaca 100644
+--- a/common/src/lib.rs
++++ b/common/src/lib.rs
+@@ -8,6 +8,7 @@
+ use std::path::PathBuf;
+ 
+ mod i18n;
++pub mod account;
+ pub mod adaptive_brightness;
+ #[cfg(feature = "audio")]
+ pub mod audio;
+diff --git a/plugins/rust-explorer/src/desk_sys.rs b/plugins/rust-explorer/src/desk_sys.rs
+index de2686ca..fb25177e 100644
+--- a/plugins/rust-explorer/src/desk_sys.rs
++++ b/plugins/rust-explorer/src/desk_sys.rs
+@@ -17,6 +17,13 @@ pub(crate) const NETWORK: &str = "::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}";
+ /// The user's home folder as a desktop row: the real path, shown and opened like a folder but not a file to keep.
+ pub(crate) fn home_row() -> Option<String> { std::env::var_os("USERPROFILE").map(|v| v.to_string_lossy().into_owned()) }
+ 
++/// The account's full name when `path` is the home folder. Windows cuts the folder's own name for Microsoft accounts.
++pub(crate) fn home_name(path: &Path) -> Option<String> {
++    let home = home_row()?;
++    let name = winrust_common::account::display_name();
++    (!name.is_empty() && path.as_os_str().eq_ignore_ascii_case(home)).then(|| name.into())
++}
++
+ /// True for the desktop rows that are not files of the desktop folder: the namespace icons (Recycle Bin, This PC,
+ /// Control Panel, Network) and the home folder row. None of them is renamed, copied, dragged or deleted.
+ pub(crate) fn is_special_row(name: &str) -> bool {
+@@ -73,8 +80,10 @@ pub(crate) fn special_desktop_rows() -> Vec<Row> {
+     rows
+ }
+ 
+-/// Display text of a namespace row (`None`: the caller's own rules apply, e.g. the file name of the home folder).
++/// Display text of a namespace row, and of the home folder: the account's full name, as on Windows' own desktop.
++/// `None`: the caller's own rules apply.
+ pub(crate) fn display_name(name: &str) -> Option<String> {
++    if let Some(n) = home_name(Path::new(name)) { return Some(n); }
+     if is_this_pc_address(name) { return Some(pc_label().into()); }
+     if name == CONTROL_PANEL { return Some(t!("Панель управления", "Control Panel", ja: "コントロール パネル", pt: "Painel de Controle", zh: "控制面板", es: "Panel de control", de: "Systemsteuerung", fr: "Panneau de configuration", tr: "Denetim Masası", tw: "控制台", ko: "제어판", uk: "Панель керування", pl: "Panel sterowania").into()); }
+     if name == NETWORK { return Some(t!("Сеть", "Network", ja: "ネットワーク", pt: "Rede", zh: "网络", es: "Red", de: "Netzwerk", fr: "Réseau", tr: "Ağ", tw: "網路", ko: "네트워크", uk: "Мережа", pl: "Sieć").into()); }
+@@ -173,4 +182,17 @@ mod tests {
+         assert_eq!(shown_name(CONTROL_PANEL, true), control);
+         assert_eq!(shown_name(NETWORK, true), network);
+     }
++
++    #[test]
++    fn the_home_folder_carries_the_name_of_its_owner() {
++        let (Some(home), name) = (home_row(), winrust_common::account::display_name()) else { return };
++        if !name.is_empty() {
++            assert_eq!(shown_name(&home, true), name);
++            assert_eq!(label(Path::new(&home)), name);
++            let inside = ui::crumbs_of(&Path::new(&home).join("Documents"));
++            let [.., (shown, path), (last, _)] = &inside[..] else { panic!("{inside:?}") };
++            assert_eq!((shown.as_str(), path.as_path(), last.as_str()), (name, Path::new(&home), "Documents"));
++        }
++        assert_eq!(display_name(r"C:\Users\somebody else"), None);
++    }
+ }
+diff --git a/plugins/rust-explorer/src/navigate/targets.rs b/plugins/rust-explorer/src/navigate/targets.rs
+index 53556472..f05d29bc 100644
+--- a/plugins/rust-explorer/src/navigate/targets.rs
++++ b/plugins/rust-explorer/src/navigate/targets.rs
+@@ -40,5 +40,6 @@ pub(crate) fn label(dir: &Path) -> String {
+     if is_home(dir) { return home_label().into(); }
+     if is_network(dir) { return ui::network_label().into(); }
+     if dir.as_os_str() == sh::PORTABLE { return ui::devices_label().into(); }
++    if let Some(n) = home_name(dir) { return n; }
+     dir.file_name().map_or_else(|| dir.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned())
+ }
+diff --git a/plugins/rust-explorer/src/ui/mod.rs b/plugins/rust-explorer/src/ui/mod.rs
+index 1760299d..11705b7e 100644
+--- a/plugins/rust-explorer/src/ui/mod.rs
++++ b/plugins/rust-explorer/src/ui/mod.rs
+@@ -179,7 +179,7 @@ pub(crate) fn crumbs_of(dir: &Path) -> Vec<(String, PathBuf)> {
+         match c {
+             std::path::Component::RootDir => None, // folded into the drive part
+             std::path::Component::Prefix(p) => { acc.push("\\"); Some((p.as_os_str().to_string_lossy().into_owned(), acc.clone())) }
+-            _ => Some((c.as_os_str().to_string_lossy().into_owned(), acc.clone())),
++            _ => Some((crate::home_name(&acc).unwrap_or_else(|| c.as_os_str().to_string_lossy().into_owned()), acc.clone())),
+         }
+     }).collect()
+ }
+diff --git a/plugins/rust-settings/src/sidebar.rs b/plugins/rust-settings/src/sidebar.rs
+index af8b6bac..ce9d8268 100644
+--- a/plugins/rust-settings/src/sidebar.rs
++++ b/plugins/rust-settings/src/sidebar.rs
+@@ -169,10 +169,6 @@ pub(super) unsafe fn close_search(hwnd: HWND) {
+     }
+ }
+ 
+-fn user_name() -> String {
+-    std::env::var("USERNAME").unwrap_or_default()
+-}
+-
+ pub(super) unsafe fn paint(mem: HDC, a: &App, t: &Theme, ch: i32, searching: bool, ink: &mut Ink) {
+     let p = |v: i32| v * a.dpi / 96;
+     let rd = |v: i32| if t.square { 0 } else { p(v) };
+@@ -228,11 +224,11 @@ pub(super) unsafe fn paint(mem: HDC, a: &App, t: &Theme, ch: i32, searching: boo
+             ink.body(13.5, search_placeholder_for(lang!()), search_placeholder_rect(a.dpi), t.dim, DT_LEFT);
+             ink.body(12.0, "Ctrl+K", search_hint_rect(a.dpi), t.dim, DT_RIGHT);
+         }
+-        let user = user_name();
++        let user = winrust_common::account::display_name();
+         let face = RECT { left: us.left + p(6), top: us.top + p(5), right: us.left + p(28), bottom: us.top + p(27) };
+         glass::with_canvas(mem, |g| glass::fill_rounded_on(g, face, if t.square || t.themed { t.accent } else { rgb(132, 120, 226) }, 1.0, rd(22)));
+         ink.bold(12.0, &user.chars().next().map_or(String::new(), |c| c.to_uppercase().to_string()), face, t.on_accent, DT_CENTER);
+-        ink.body(13.5, &user, RECT { left: face.right + p(9), right: us.right - p(10), ..us }, t.fg, DT_LEFT);
++        ink.body(13.5, user, RECT { left: face.right + p(9), right: us.right - p(10), ..us }, t.fg, DT_LEFT);
+ 
+         // the list, cut at its top and at the user's strip
+         let whole = std::mem::replace(&mut ink.clip, RECT { left: 0, top: p(NAV_TOP - 4), right: p(SIDE), bottom: foot });
+diff --git a/plugins/topbar/src/fly/draw/mac/start.rs b/plugins/topbar/src/fly/draw/mac/start.rs
+index 559be067..ccf229d6 100644
+--- a/plugins/topbar/src/fly/draw/mac/start.rs
++++ b/plugins/topbar/src/fly/draw/mac/start.rs
+@@ -208,7 +208,7 @@ pub(in crate::fly::draw) unsafe fn mac_start(dc: HDC, w: i32, h: i32, hot: &dyn
+         }
+     }
+     SelectObject(dc, if named { f_txt } else { f_small });
+-    let who = if named { crate::mac::user_name() } else { hint };
++    let who = if named { i18n::account::display_name().to_string() } else { hint };
+     // Hide the avatar while a power hint or confirmation is shown so long translations fit without truncation.
+     text(dc, &who, r(if named { 58 } else { 20 }, h - 52, w - 16 - 44 * power_order().len() as i32 - 8, h - 12), if named { pal().text } else { pal().dim }, DT_LEFT | DT_END_ELLIPSIS);
+ }
+diff --git a/plugins/topbar/src/fly/draw/pages/start_tiles.rs b/plugins/topbar/src/fly/draw/pages/start_tiles.rs
+index d9cb5389..26baa1e6 100644
+--- a/plugins/topbar/src/fly/draw/pages/start_tiles.rs
++++ b/plugins/topbar/src/fly/draw/pages/start_tiles.rs
+@@ -176,7 +176,7 @@ pub(super) unsafe fn draw_start_footer(dc: HDC, w: i32, h: i32, f_glyph: HFONT,
+     }
+     SelectObject(dc, f_small);
+     let note = NOTE.with_borrow(|n| n.clone());
+-    let hint = power_hint(over, CONFIRM.get(), &note, || std::env::var("USERNAME").unwrap_or_default());
++    let hint = power_hint(over, CONFIRM.get(), &note, || i18n::account::display_name().to_string());
+     let (room, ink) = if asks_power() { (274, pal().text) } else { (16 + 44 * n + 8, pal().dim) }; // what the buttons take
+     let mut label = r(24, h - 52, w - room, h - 12);
+     if !asks_power() && i18n::style::atmos::current().is_some() && i18n::style::atmos::config().scenery {
+diff --git a/plugins/topbar/src/fly/draw/win7/paint.rs b/plugins/topbar/src/fly/draw/win7/paint.rs
+index 35ffd3b1..3ef4d5ee 100644
+--- a/plugins/topbar/src/fly/draw/win7/paint.rs
++++ b/plugins/topbar/src/fly/draw/win7/paint.rs
+@@ -241,7 +241,7 @@ unsafe fn draw_footer(dc: HDC, w: i32, h: i32, f_small: HFONT, over: Option<Act>
+         if !note.is_empty() {
+             note
+         } else {
+-            let user = std::env::var("USERNAME").unwrap_or_default();
++            let user = i18n::account::display_name().to_string();
+             if user.is_empty() {
+                 t!("Войдите как", "Log on as", ar: "تسجيل الدخول باسم", ja: "ユーザーとしてログオン", pt: "Logar como", zh: "以此用户身份登录", cs: "Přihlásit se jako", es: "Iniciar sesión como", de: "Anmelden als", fr: "Ouvrir une session en tant que", tr: "Oturum aç", tw: "以此使用者身分登入", ko: "다음으로 로그인", uk: "Увійдіть як", pl: "Zaloguj jako").to_string()
+             } else {
+diff --git a/plugins/topbar/src/island/dashboard.rs b/plugins/topbar/src/island/dashboard.rs
+index 0e1b5594..8f42719b 100644
+--- a/plugins/topbar/src/island/dashboard.rs
++++ b/plugins/topbar/src/island/dashboard.rs
+@@ -180,7 +180,7 @@ pub(super) unsafe fn draw(dc: HDC, w: i32, m: Option<&crate::quick::Media>, hot:
+     // user: picture, then what Caelestia lists beside it
+     fill(at(w, 38, 34, 470, 128), card, 34);
+     let avatar = at(w, 54, 45, 126, 117);
+-    let name = crate::mac::user_name();
++    let name = i18n::account::display_name().to_string();
+     if !crate::mac::draw_avatar(dc, avatar.left as f32, avatar.top as f32, (avatar.right - avatar.left) as f32) {
+         fill(avatar, p.accent, 72);
+         write(face(z(28), 700), &name.chars().take(1).collect::<String>().to_uppercase(), avatar, on_accent(), DT_CENTER);
+diff --git a/plugins/topbar/src/mac/mod.rs b/plugins/topbar/src/mac/mod.rs
+index 60681694..36ab6ebb 100644
+--- a/plugins/topbar/src/mac/mod.rs
++++ b/plugins/topbar/src/mac/mod.rs
+@@ -27,7 +27,7 @@ pub(crate) use draw::paint;
+ pub(crate) use icons::{canvas, draw_icon, draw_icon_temp, draw_tray_icon, forget_icons, forget_tray_icons};
+ pub(crate) use labels::{app_name, clock_line, label, real_name};
+ pub(crate) use shapes::{field, fill_round, hair, wash};
+-pub(crate) use system::{dib, draw_avatar, power_with_update, radius, update_waits, user_name, welcome};
++pub(crate) use system::{dib, draw_avatar, power_with_update, radius, update_waits, welcome};
+ 
+ use anim::hop;
+ use labels::button_app;
+diff --git a/plugins/topbar/src/mac/system.rs b/plugins/topbar/src/mac/system.rs
+index c40c56ce..e5069663 100644
+--- a/plugins/topbar/src/mac/system.rs
++++ b/plugins/topbar/src/mac/system.rs
+@@ -32,24 +32,7 @@ pub(crate) unsafe fn welcome() {
+     i18n::launch::executable_args(&app, &["--welcome"]);
+ }
+ 
+-/// The name of the account the bar runs as, as Windows shows it ("Ada Lovelace"); a local account has only its user
+-/// name. Asked once.
+-pub(crate) fn user_name() -> String {
+-    #[link(name = "secur32")]
+-    unsafe extern "system" {
+-        fn GetUserNameExW(format: i32, name: *mut u16, len: *mut u32) -> u8;
+-    }
+-    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+-    NAME.get_or_init(|| {
+-        let mut b = [0u16; 256];
+-        let mut n = b.len() as u32;
+-        let full = if unsafe { GetUserNameExW(3 /* NameDisplay */, b.as_mut_ptr(), &mut n) } != 0 { String::from_utf16_lossy(&b[..(n as usize).min(b.len())]).trim().to_string() } else { String::new() };
+-        if full.is_empty() { std::env::var("USERNAME").unwrap_or_default() } else { full }
+-    })
+-    .clone()
+-}
+-
+-/// The picture of that account, or null when it has none: Windows keeps the sizes it made of it listed under
++/// The picture of the account the bar runs as, or null when it has none: Windows keeps the sizes it made of it listed under
+ /// HKLM\...\AccountPicture\Users\<the account's SID>. Loaded once.
+ unsafe fn account_picture() -> *mut GpImage {
+     use windows_sys::Win32::{

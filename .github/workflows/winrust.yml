@@ -1,0 +1,68 @@
+# WinRust's released version with the full-name fix from winrust/<version>.patch (sent to WinRust as a pull request).
+# A tag winrust-<version>-<n> builds it. Install.cmd puts it over an installed WinRust.
+name: winrust
+on:
+  push:
+    tags: ["winrust-*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        shell: bash
+        run: v=${GITHUB_REF_NAME#winrust-}; echo "version=${v%-*}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: HuhDept/WinRust
+          ref: v${{ steps.v.outputs.version }}
+          path: WinRust
+      - run: git -C WinRust apply ../winrust/${{ steps.v.outputs.version }}.patch
+      - run: powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1
+        working-directory: WinRust
+        env:
+          WINRUST_DEV_BUILD: "0"
+      - shell: pwsh
+        run: |
+          $n = "WinRust-${{ steps.v.outputs.version }}-full-name.exe"
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item WinRust/target/release/plugin-launcher.exe "dist/$n"
+          Get-FileHash "dist/$n" | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winrust
+          path: dist
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        crate: [winrust-common, topbar, rust-settings, rust-explorer]
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          v=${GITHUB_REF_NAME#winrust-}; v=${v%-*}
+          git clone -q --depth 1 -b "v$v" https://github.com/HuhDept/WinRust && cd WinRust
+          git apply "../winrust/$v.patch"
+          cargo test --locked -p ${{ matrix.crate }}
+  release:
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: winrust
+      - run: |
+          gh release create "$GITHUB_REF_NAME" *.exe --repo "$GITHUB_REPOSITORY" --prerelease --title "WinRust $V with the full-name fix" \
+            --notes "Unofficial build of [WinRust $V](https://github.com/HuhDept/WinRust/releases/tag/v$V) with [this patch](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/winrust/$V.patch) and nothing else. \`Install.cmd\` uses it. WinRust's own updates replace it."
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.build.outputs.version }}

@@ -1,0 +1,80 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal -c clippy
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  build:
+    strategy:
+      matrix:
+        include:
+          - { name: x64, target: x86_64-pc-windows-msvc }
+          - { name: arm64, target: aarch64-pc-windows-msvc }
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal -t ${{ matrix.target }}
+      - run: cargo build --locked --release --target ${{ matrix.target }}
+      - name: Pack
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Compress-Archive "target/${{ matrix.target }}/release/profile-name.exe", README.md, LICENSE-MIT, LICENSE-APACHE "dist/profile-name-${{ matrix.name }}.zip"
+          Get-FileHash dist/*.zip | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: profile-name-${{ matrix.name }}
+          path: dist/*.zip
+
+  # the exe that is released
+  try:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: profile-name-x64
+      - shell: powershell
+        run: |
+          Expand-Archive profile-name-x64.zip app
+          scripts\smoke.ps1 -Exe app\profile-name.exe -Out shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, build, try]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: profile-name-*
+          merge-multiple: true
+      - uses: actions/checkout@v4
+        with:
+          path: src
+      - run: gh release create "$GITHUB_REF_NAME" *.zip src/Install.cmd --repo "$GITHUB_REPOSITORY" --title "Profile Name ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
