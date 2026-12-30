@@ -1,0 +1,9 @@
+name = "Profile Name"
+description = "Shows your user folder under your full name in Windows Explorer. For Microsoft accounts Windows names it after five letters of the e-mail address. The real path stays the same."
+category = "Tools"
+version = "1.0.0"
+download = "https://github.com/rix1337/winrust-profile-name/releases/download/v1.0.0/profile-name-x64.zip"
+sha256 = "5399409d15ddb89daefaa3739281bef0f1a4fa41ab891f49a9516752814fc5be"
+icon = "media/icon.png"
+screenshots = ["media/explorer.png", "media/question.png"]
+permissions = ["registry-hkcu", "user-files"]

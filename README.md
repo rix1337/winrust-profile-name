@@ -2,6 +2,8 @@
 <h1 align="center">Profile Name</h1>
 <p align="center">Shows <code>C:\Users\adalo</code> as <b>Ada Lovelace</b>.</p>
 
+<p align="center"><img src="media/explorer.png" width="560" alt="The folder C:\Users in Windows Explorer, with Ada Lovelace in it"></p>
+
 If you sign in to Windows with a Microsoft account, Windows names your user folder after the first five letters of your e-mail address. This small program shows it under your full name instead, in Windows Explorer and in the windows for opening and saving files.
 
 **The folder is not renamed.** Its real path stays the same, so no program notices. The new name is one line in the folder's `desktop.ini`, which is how Windows itself shows "Documents" in your language.
@@ -30,7 +32,9 @@ Run it again to bring the real name back, or do that before you delete it.
 - Profile Name, and applies it
 - your full name in [WinRust](https://github.com/HuhDept/WinRust) itself: Start menu, Settings, and the desktop, tabs and address bar of its Explorer
 
-The last one needs changed WinRust files, because WinRust reads the short name inside its own programs. It is an **unofficial build** of the released version with [one patch](winrust), made by [a public workflow](.github/workflows/winrust.yml), and Windows asks for permission before it is installed. Only the WinRust parts you already have are replaced. WinRust keeps updating itself as usual; an update without the fix brings the short name back in WinRust until the [fix is part of WinRust](https://github.com/HuhDept/WinRust/issues/4940). The other three are not touched by WinRust updates.
+If Windows does not know your full name yet, which happens with local accounts, it asks for it and saves it in your Windows account.
+
+WinRust itself needs changed files, because WinRust reads the short name inside its own programs. It is an **unofficial build** of the released version with [one patch](winrust), made by [a public workflow](.github/workflows/winrust.yml), and Windows asks for permission before it is installed. Only the WinRust parts you already have are replaced. WinRust keeps updating itself as usual; an update without the fix brings the short name back in WinRust until the [fix is part of WinRust](https://github.com/HuhDept/WinRust/issues/4940). The other three are not touched by WinRust updates.
 
 ## Build
 

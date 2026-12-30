@@ -1,0 +1,4 @@
+# The build Install.cmd puts over an installed WinRust.
+version = "0.9.1"
+download = "https://github.com/rix1337/winrust-profile-name/releases/download/winrust-0.9.1-1/WinRust-0.9.1-full-name.exe"
+sha256 = "7408707724f336b21986a19a17a010748e048b190c9eaeee269169a0267f1050"

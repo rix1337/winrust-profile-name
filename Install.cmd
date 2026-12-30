@@ -53,6 +53,19 @@ function Step($what, [scriptblock]$do) {
 New-Item -ItemType Directory $temp | Out-Null
 $todo = @()
 try {
+    # a Microsoft account brings its full name; a local one may have none, and then there is nothing to show
+    $me = try { Get-LocalUser $env:USERNAME } catch { }
+    if ($me -and -not "$($me.FullName)".Trim()) {
+        $new = "$(Read-Host 'Windows does not know your full name yet. Type it, or press Enter to skip')".Trim() -replace '["%]'
+        if ($new) {
+            Step 'Your full name in your Windows account...' {
+                Write-Host '  Windows asks for permission now.'
+                $p = Start-Process net.exe "user `"$env:USERNAME`" /fullname:`"$new`"" -Verb RunAs -WindowStyle Hidden -PassThru; [void]$p.Handle
+                if (-not $p.WaitForExit(60000) -or $p.ExitCode) { throw 'the name could not be saved' }
+                Write-Host "  $new" -ForegroundColor Green
+            }
+        }
+    }
     foreach ($app in @(@('Bar Bin', 'rix1337/winrust-bar-bin', 'bar-bin'), @('NekoDrop Bar', 'rix1337/winrust-nekodrop', 'nekodrop-bar'))) {
         Step "$($app[0])..." {
             $exe = Install-App @app
